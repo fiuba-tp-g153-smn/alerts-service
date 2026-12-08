@@ -5,8 +5,13 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from container import get_history_repo, get_intersection_service, get_logger
-from controller.schemas import GeoJSONInput
+from container import (
+    get_history_repo,
+    get_intersection_service,
+    get_logger,
+    get_metarea_service,
+)
+from controller.schemas import GeoJSONInput, MetareaZone, MetareaZonesResponse
 from domain.models import (
     CoverageScope,
     MetareaDisabledError,
@@ -14,6 +19,7 @@ from domain.models import (
 )
 from ports.history_repository import IHistoryRepository
 from services.geo_intersection_service import GeoIntersectionService
+from services.metarea_service import MetareaService
 
 router = APIRouter(prefix="/intersect", tags=["Geo Intersection"])
 
@@ -115,6 +121,57 @@ async def intersect_coverage(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.error(f"intersect_coverage: unexpected error: {e}", exc_info=True)
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post(
+    "/metarea",
+    summary="List the METAREA VI zones a polygon covers",
+    response_model=MetareaZonesResponse,
+    responses={
+        409: {"description": "METAREA VI is off"},
+        503: {"description": "The METAREA VI sea layer is not built yet"},
+    },
+)
+async def intersect_metarea(
+    geojson: GeoJSONInput,
+    service: MetareaService = Depends(get_metarea_service),
+    logger=Depends(get_logger),
+):
+    """
+    List the METAREA VI zones whose sea the input polygon (GeoJSON) covers.
+
+    A zone the polygon only touches along an edge is not listed. Zones come in
+    the bulletin's order, with the part of each zone's sea the polygon covers.
+    They are computed at the detail level alerts are generated with, so they are
+    the zones an alert emitted with this polygon will store.
+
+    Input: GeoJSON Geometry, Feature, or FeatureCollection.
+    """
+    try:
+        zones = await service.affected_zones(geojson.extract_geometry())
+        return MetareaZonesResponse(
+            version=await service.version(),
+            zones=[
+                MetareaZone(
+                    code=zone.code,
+                    label=zone.label,
+                    name=zone.name,
+                    intersection=zone.intersection.__geo_interface__,
+                )
+                for zone in zones
+            ],
+        )
+    except MetareaDisabledError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except MetareaLayerUnavailableError as e:
+        logger.warning(f"intersect_metarea: sea layer unavailable: {e}")
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except ValueError as e:
+        logger.warning(f"intersect_metarea: bad request: {e}")
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"intersect_metarea: unexpected error: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 

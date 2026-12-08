@@ -83,6 +83,24 @@ class AlertLimits(BaseModel):
     max_vertex_count: int
 
 
+class MetareaZone(BaseModel):
+    """A METAREA VI zone an alert polygon covers."""
+
+    code: str = Field(description="Stored in Zonas_metarea, e.g. CENTRO_OESTE")
+    label: str = Field(description="Shown to users, e.g. CENTRO OESTE")
+    name: str
+    intersection: Dict[str, Any] = Field(
+        description="GeoJSON geometry of the zone's sea the polygon covers"
+    )
+
+
+class MetareaZonesResponse(BaseModel):
+    """The zones an alert polygon covers, in the bulletin's order."""
+
+    version: str
+    zones: List[MetareaZone]
+
+
 class AlertSummary(BaseModel):
     """Summary of an active alert from the external taviso table.
 

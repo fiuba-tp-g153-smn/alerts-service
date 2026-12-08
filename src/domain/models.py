@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
 
+from shapely.geometry.base import BaseGeometry
+
 
 class PolygonTooLargeError(ValueError):
     """Raised when the serialized polygon exceeds the database column limit.
@@ -55,6 +57,28 @@ class CoverageScope(str, Enum):
     LAND = "land"
     SEA = "sea"
     LAND_SEA = "land_sea"
+
+
+@dataclass(frozen=True, slots=True)
+class AffectedZone:
+    """A METAREA VI zone an alert polygon reaches, and the part of it reached."""
+
+    code: str
+    label: str
+    name: str
+    intersection: BaseGeometry
+
+
+@dataclass(frozen=True, slots=True)
+class MetareaCapability:
+    """What clients need to know about METAREA VI support in this deployment.
+
+    `version` is the zone geometry version, or None if it cannot be read; the
+    frontend compares it with the one in its copy of the zone lines.
+    """
+
+    enabled: bool
+    version: Optional[str]
 
 
 class LayerType(Enum):

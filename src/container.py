@@ -22,6 +22,7 @@ from ports.taviso_repository import ITavisoReadRepository
 from services.alert_generation_service import AlertGenerationService
 from services.alert_job_processor import AlertJobProcessor
 from services.geo_intersection_service import GeoIntersectionService
+from services.metarea_service import MetareaService
 from settings import Settings
 
 
@@ -53,6 +54,17 @@ def get_metarea_repo() -> IMetareaRepository:
     ttl_s = settings.layer_cache_ttl_minutes * 60.0
     return FileSystemMetareaRepository(
         settings.data_dir, settings.metarea_resources_dir, logger, ttl_s=ttl_s
+    )
+
+
+def get_metarea_service(
+    metarea_repo: IMetareaRepository = Depends(get_metarea_repo),
+    settings: Settings = Depends(get_settings),
+    logger: Logger = Depends(get_logger),
+) -> MetareaService:
+    """Return the METAREA VI affected-zones service."""
+    return MetareaService(
+        metarea_repo, settings.alerts_detail_level, settings.metarea_enabled, logger
     )
 
 
