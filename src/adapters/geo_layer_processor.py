@@ -112,3 +112,20 @@ class GeoLayerProcessor(IGeoLayerProcessor):
             ]
         )
         self._logger.info(f"Simplified → {out_path}")
+
+    async def build_metarea_sea(
+        self, zones_path: str, country_path: str, neighbours_path: str, out_path: str
+    ) -> None:
+        self._logger.info(f"Building METAREA VI sea from {country_path} ...")
+        await _run_worker(
+            [
+                {
+                    "op": "metarea_sea",
+                    "zones_path": zones_path,
+                    "country_path": country_path,
+                    "neighbours_path": neighbours_path,
+                    "out_path": out_path,
+                }
+            ]
+        )
+        self._logger.info(f"METAREA VI sea → {out_path}")

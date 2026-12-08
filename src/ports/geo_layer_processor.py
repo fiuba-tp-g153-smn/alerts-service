@@ -31,6 +31,17 @@ class IGeoLayerProcessor(ABC):
         tol = str(tolerance).replace(".", "p")
         return f"{stem}_T{tol}_{date.today().strftime('%Y%m%d')}{ext}"
 
+    @staticmethod
+    def metarea_sea_key(level: int, version: str, country_date: str) -> str:
+        """Return the filename of one level's METAREA VI sea layer.
+
+        It is derived from two inputs, so it is named after both: the zone
+        geometry `version` and the date of the country layer it subtracts.
+        Either changing makes the file stale. Example:
+        metarea_mar_L5_Va6acb0786efd_20260601.geojson
+        """
+        return f"metarea_mar_L{level}_V{version}_{country_date}.geojson"
+
     # ── I/O operations (abstract) ─────────────────────────────────────────────
 
     @abstractmethod
@@ -40,3 +51,13 @@ class IGeoLayerProcessor(ABC):
     @abstractmethod
     async def simplify(self, in_path: str, out_path: str, tolerance: float) -> None:
         """Simplify a GeoJSON layer with the given tolerance and save to out_path."""
+
+    @abstractmethod
+    async def build_metarea_sea(
+        self, zones_path: str, country_path: str, neighbours_path: str, out_path: str
+    ) -> None:
+        """Write each METAREA VI zone's sea (zone minus land) to out_path.
+
+        Land is the country layer at `country_path` plus the neighbour-country
+        mask at `neighbours_path`.
+        """

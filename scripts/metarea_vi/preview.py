@@ -37,8 +37,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 NEIGHBOURS = REPO_ROOT / "resources" / "metarea_vi" / "tierra_vecinos.geojson"
 DEFAULT_ARGENTINA_GLOB = str(REPO_ROOT / "data" / "pais_simple_L3_*.geojson")
-# Closes the slivers where the IGN and Natural Earth borders do not meet.
-LAND_CLOSING_EPS = 0.005  # degrees
 
 
 def _load_build():
@@ -52,11 +50,10 @@ def _load_build():
 
 
 def load_land(argentina_path: str):
-    """Argentina (IGN) plus the neighbours, with border slivers closed."""
+    """Argentina (IGN) plus the neighbours, subtracted as the service does it."""
     argentina = unary_union(gpd.read_file(argentina_path).geometry)
     neighbours = unary_union(gpd.read_file(NEIGHBOURS).geometry)
-    land = unary_union([argentina, neighbours])
-    return land.buffer(LAND_CLOSING_EPS).buffer(-LAND_CLOSING_EPS)
+    return unary_union([argentina, neighbours])
 
 
 def report(build, zones_doc: dict, land) -> None:
