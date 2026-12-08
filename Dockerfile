@@ -64,6 +64,9 @@ COPY settings.json /config/settings.json
 # Copy font, logo assets and IGN shapefiles
 COPY ./data_alerts /app/data_alerts
 
+# Versioned geometry built by scripts/ (METAREA VI zones)
+COPY ./resources /app/resources
+
 # Copy entrypoint script
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

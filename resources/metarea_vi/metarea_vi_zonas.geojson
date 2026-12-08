@@ -1,0 +1,9 @@
+{"type":"FeatureCollection","version":"dff885c77073","features":[
+{"type":"Feature","properties":{"code":"G","label":"G (ISLAS MALVINAS)","name":"Zona Malvinas","kind":"coastal"},"geometry":{"type":"Polygon","coordinates":[[[-62.0,-50.0],[-62.0,-54.0],[-56.0,-54.0],[-56.0,-50.0],[-62.0,-50.0]]]}},
+{"type":"Feature","properties":{"code":"NORTE","label":"NORTE","name":"Área Norte","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-50.0,-35.83333],[-50.0,-38.5],[-51.7734,-40.0],[-20.0,-40.0],[-20.0,-35.83333],[-50.0,-35.83333]]]}},
+{"type":"Feature","properties":{"code":"CENTRO_OESTE","label":"CENTRO OESTE","name":"Área Centro Oeste","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-51.7734,-40.0],[-53.0,-41.0375],[-60.0,-45.0],[-60.0,-50.0],[-40.0,-50.0],[-40.0,-40.0],[-51.7734,-40.0]]]}},
+{"type":"Feature","properties":{"code":"CENTRO_ESTE","label":"CENTRO ESTE","name":"Área Centro Este","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-40.0,-40.0],[-40.0,-50.0],[-20.0,-50.0],[-20.0,-40.0],[-40.0,-40.0]]]}},
+{"type":"Feature","properties":{"code":"SUR_OESTE","label":"SUR OESTE","name":"Zona Sudoeste B","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-56.0,-50.0],[-56.0,-54.0],[-60.0,-54.0],[-60.0,-60.0],[-40.0,-60.0],[-40.0,-50.0],[-56.0,-50.0]]]}},
+{"type":"Feature","properties":{"code":"SUR_ESTE","label":"SUR ESTE","name":"Área Sudeste","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-40.0,-50.0],[-40.0,-60.0],[-20.0,-60.0],[-20.0,-50.0],[-40.0,-50.0]]]}},
+{"type":"Feature","properties":{"code":"DRAKE","label":"DRAKE","name":"Zona Drake","kind":"oceanic"},"geometry":{"type":"Polygon","coordinates":[[[-67.26667,-55.0],[-67.26667,-60.0],[-60.0,-60.0],[-60.0,-55.0],[-67.26667,-55.0]]]}}
+]}
