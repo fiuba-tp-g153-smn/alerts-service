@@ -9,6 +9,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    """A boolean environment override: true/1/yes or false/0/no, else `default`."""
+    raw = (os.getenv(name) or "").strip().lower()
+    if raw in ("true", "1", "yes"):
+        return True
+    if raw in ("false", "0", "no"):
+        return False
+    return default
+
+
 class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-methods
     """Application settings loaded from environment variables."""
 
@@ -90,6 +100,14 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
     metrics_retention_days: int = 30
     metrics_max_rows: int = 100000
 
+    # METAREA VI in alert emission, off until the database is ready for it.
+    # `enabled`: sea cut scopes, affected zones and taviso_temporal.Zonas_metarea.
+    # `read_taviso_zones`: read Zonas_metarea from the client's taviso, which may
+    # get the column later; reading it before would break the active alerts.
+    # METAREA_ENABLED / METAREA_READ_TAVISO_ZONES override settings.json.
+    metarea_enabled: bool = False
+    metarea_read_taviso_zones: bool = False
+
     # settings.json keys accepted after nested groups (layer/alert/metrics) are
     # flattened. `detail_level_tolerances` / `departments_simplify_tolerance`
     # are value maps read separately. Unknown keys are warned, not dropped.
@@ -109,6 +127,8 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
             "metrics_sample_interval_seconds",
             "metrics_retention_days",
             "metrics_max_rows",
+            "metarea_enabled",
+            "metarea_read_taviso_zones",
         }
     )
 
@@ -172,6 +192,13 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
         )
         self.metrics_retention_days = int(flat.get("metrics_retention_days", 30))
         self.metrics_max_rows = int(flat.get("metrics_max_rows", 100000))
+        self.metarea_enabled = _env_flag(
+            "METAREA_ENABLED", bool(flat.get("metarea_enabled", False))
+        )
+        self.metarea_read_taviso_zones = _env_flag(
+            "METAREA_READ_TAVISO_ZONES",
+            bool(flat.get("metarea_read_taviso_zones", False)),
+        )
 
     @staticmethod
     def _flatten(data: dict) -> dict:

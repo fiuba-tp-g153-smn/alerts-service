@@ -45,6 +45,18 @@ class MetareaLayerUnavailableError(LookupError):
     """
 
 
+class MetareaDisabledError(Exception):
+    """A METAREA VI feature was asked for while `metarea.enabled` is off."""
+
+
+class CoverageScope(str, Enum):
+    """What an alert polygon is cut against: land, METAREA VI sea, or both."""
+
+    LAND = "land"
+    SEA = "sea"
+    LAND_SEA = "land_sea"
+
+
 class LayerType(Enum):
     """Enumeration of supported geographic layer types."""
 
