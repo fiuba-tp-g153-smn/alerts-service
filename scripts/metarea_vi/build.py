@@ -4,23 +4,30 @@
 alerts-service owns this geometry: the polygons it cuts alerts with and the
 lines the frontend draws must come from the same source, or a forecaster would
 see one boundary while the alert is cut along another. Two outputs, both
-committed, both carrying the same `version` (a hash of the corrected zone
-vertices) so a stale copy can be told apart:
+committed, both carrying the same `version` (a hash of the zone codes, the
+corrected vertices and the inland closures) so a stale copy can be told apart:
 
 - `resources/metarea_vi/metarea_vi_zonas.geojson` — for this service: one
-  Polygon per zone with `{code, label, name, kind}`. Only zones whose source is
-  already a closed ring are written for now; the open coastal zones (Río de la
-  Plata, A-F) need to be closed inland first.
+  Polygon per zone with `{code, label, name, kind}`. The open coastal zones
+  (Río de la Plata, A-F) are closed inland (`CLOSURES`), so subtracting land
+  from a polygon leaves exactly the zone's sea.
 - `scripts/metarea_vi/frontend/metarea-vi.json` — for the frontend, copied by hand to
   `visualizator/public/geo/metarea-vi.json`: one LineString per zone with
   `{id, name}`, then one label Point per zone with `{id, label, minZoom}`.
 
-Usage (from the repository root):
+Usage (from the repository root, in an environment with the project
+dependencies; the test image has them):
     python3 scripts/metarea_vi/build.py           # (re)write both outputs
     python3 scripts/metarea_vi/build.py --check   # exit 1 if either is stale
 
-Standard library only: the sources are plain PolyLine shapefiles, so the `.shp`
-is parsed directly instead of depending on GDAL.
+    docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/app" -w /app \
+        alerts-service-test python scripts/metarea_vi/build.py
+
+`scripts/metarea_vi/preview.py` draws the polygons over the land they will be
+cut against, to review the closures by eye.
+
+The `.shp` sources are plain PolyLine shapefiles, parsed directly instead of
+depending on GDAL; shapely validates the resulting polygons.
 
 Sources
 -------
@@ -37,6 +44,20 @@ needs a coastline, since those vertices are where a boundary meets the coast):
   - Río de la Plata/A boundary at 36°17'34"S; Punta Rasa is at 36°17'23"S.
   - The coastal zones' "300 nautical miles offshore" edge is approximated by
     straight segments in the source.
+
+Consequences of closing the coastal zones along their boundary latitudes
+(see `CLOSURES`), all small and deliberate:
+  - The southern tip of Bahía Samborombón, south of 36°17'34"S, falls in A;
+    the official Río de la Plata limit (Punta del Este - Punta Rasa) would put
+    the whole bay in Río de la Plata.
+  - Golfo San Matías is split between B and C at 41°02'15"S, and Golfo San
+    Jorge between C and D at 45°S, as the official latitude bands say.
+  - F includes the Beagle Channel east of 68°35'W, Chile's half too: the
+    boundary runs mid-channel and no source here draws it.
+  - Río de la Plata includes the last stretch of the Uruguay River below
+    33°44'S, which neither land layer covers (it is the border).
+  - At Punta Dúngeness the IGN and Natural Earth coasts disagree by a few
+    kilometres, so the closure crosses ~7 km of water there.
 """
 
 from __future__ import annotations
@@ -49,6 +70,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from shapely.geometry import Polygon
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -63,6 +88,11 @@ VERSION_LENGTH = 12  # hex characters of the SHA-256 kept as `version`
 # Sanity envelope for METAREA VI (lon_min, lat_min, lon_max, lat_max), slightly
 # padded: 20°W..67°16'W, Uruguay/Brazil frontier (33°45'S)..60°S.
 EXPECTED_BBOX = (-68.0, -61.0, -20.0, -33.0)
+# The polygons also reach inland, to the closures' meridians.
+POLYGON_BBOX = (-71.0, -61.0, -20.0, -33.0)
+# Two zones may share an edge but not area. Rounding coordinates to 5 decimals
+# leaves slivers of ~1e-6 square degrees where a vertex sits on a shared edge.
+OVERLAP_TOLERANCE = 1e-5  # square degrees
 
 SHP_FILE_CODE = 9994
 SHP_HEADER_SIZE = 100
@@ -184,6 +214,54 @@ CORRECTIONS: dict[str, tuple[tuple[Coord, Coord], ...]] = {
     ),
     # Keep the F/Drake boundary shared after moving Drake's north-west corner.
     "ZonaF": (((-66.73982, -55.0601), (_DRAKE_WEST_LON, -55.0)),),
+}
+
+
+# Inland closures of the open coastal zones. Each source line runs from one coast
+# point to another; these vertices continue from the line's last vertex back to
+# its first one over land, so the polygon minus land is exactly the zone's sea.
+# The official zones are latitude bands "desde la costa hasta 300 millas
+# náuticas", so each closure carries the zone's boundary latitudes inland to a
+# meridian over land and joins them there. Neighbouring zones share those
+# latitudes, so their polygons tile without overlapping, on land as at sea.
+_INLAND_LON = -70.0  # over Argentine land at every latitude from 36°S to 52°S
+# The zone's head: west of the Paraná and Uruguay mouths ("desde la desembocadura
+# de los ríos Paraná y Uruguay").
+_RIO_DE_LA_PLATA_INLAND_LON = -59.0
+# Inside Argentine Tierra del Fuego, just east of the 68°36'38"W border. The IGN
+# and Natural Earth borders lie ~1.6 km apart there, and a closure drawn along
+# the border itself would let that gap through as sea.
+_TIERRA_DEL_FUEGO_INLAND_LON = -68.59
+# The eastern mouth of the Strait of Magellan, the Argentina-Chile maritime limit
+# (1984 Treaty of Peace and Friendship): Cabo del Espíritu Santo, where the
+# Tierra del Fuego border meets the strait, to Punta Dúngeness. Crossing it here
+# keeps the strait, Chilean inland waters, out of zone E.
+_CABO_DEL_ESPIRITU_SANTO: Coord = (_TIERRA_DEL_FUEGO_INLAND_LON, -52.655)
+_PUNTA_DUNGENESS: Coord = (-68.4392, -52.3986)
+
+CLOSURES: dict[str, tuple[Coord, ...]] = {
+    "RioDeLaPlata": (
+        (_RIO_DE_LA_PLATA_INLAND_LON, -36.29279),
+        (_RIO_DE_LA_PLATA_INLAND_LON, -33.73437),
+    ),
+    "ZonaA": ((_INLAND_LON, -38.5), (_INLAND_LON, -36.29279)),
+    "ZonaB": ((_INLAND_LON, -41.0375), (_INLAND_LON, -38.5)),
+    "ZonaC": ((_INLAND_LON, -45.0), (_INLAND_LON, -41.0375)),
+    "ZonaD": ((_INLAND_LON, -47.95179), (_INLAND_LON, -45.0)),
+    "ZonaE": (
+        (_TIERRA_DEL_FUEGO_INLAND_LON, -54.0),
+        _CABO_DEL_ESPIRITU_SANTO,
+        _PUNTA_DUNGENESS,
+        # North over the Argentine mainland, clear of Bahía Posesión (Chile).
+        (-68.45, -52.30),
+        (-69.3, -51.95),
+        (_INLAND_LON, -51.9),
+        (_INLAND_LON, -47.95179),
+    ),
+    "ZonaF": (
+        (_TIERRA_DEL_FUEGO_INLAND_LON, -55.0),
+        (_TIERRA_DEL_FUEGO_INLAND_LON, -54.0),
+    ),
 }
 
 
@@ -390,19 +468,32 @@ def build_label_feature(zone: Zone, line_feature: Feature) -> Feature:
     }
 
 
-def build_polygon_feature(zone: Zone, line_feature: Feature) -> Feature:
-    """The service's Polygon for a zone whose source line is already closed.
+def polygon_ring(zone: Zone, line_feature: Feature) -> list[Coord]:
+    """The zone's closed ring for cutting: its line plus its inland closure.
 
-    The exterior ring is written counterclockwise, as RFC 7946 requires.
+    A zone whose source line is open must have a closure, and one whose line
+    already closes must not: either mismatch means the tables went stale.
     """
-    ring = zone_ring(line_feature)
+    ring: list[Coord] = [(lon, lat) for lon, lat in line_coordinates(line_feature)]
+    closure = CLOSURES.get(zone.source)
+    if is_closed(line_feature):
+        if closure:
+            raise BuildError(f"{zone.source}: closed in the source, yet has a closure")
+        return ring
+    if not closure:
+        raise BuildError(f"{zone.source}: open in the source and has no closure")
+    return ring + list(closure) + [ring[0]]
+
+
+def build_polygon_feature(zone: Zone, line_feature: Feature) -> Feature:
+    """The service's Polygon for a zone, its exterior ring counterclockwise."""
+    ring = polygon_ring(zone, line_feature)
     if len(ring) < 4:
         raise BuildError(f"{zone.source}: a polygon ring needs at least four vertices")
-    twice_area = ring_twice_area(ring)
-    if twice_area == 0:
-        raise BuildError(f"{zone.source}: degenerate zone ring (zero area)")
-    if twice_area < 0:
-        ring = ring[::-1]
+    polygon = Polygon(ring)
+    if not polygon.is_valid or polygon.area == 0:
+        raise BuildError(f"{zone.source}: invalid or empty polygon")
+    ring = [tuple(v) for v in orient(polygon, sign=1.0).exterior.coords]
     return {
         "type": "Feature",
         "properties": {
@@ -435,20 +526,52 @@ def check_tables() -> None:
     for table_name, table in (
         ("CORRECTIONS", CORRECTIONS),
         ("LABEL_POSITIONS", LABEL_POSITIONS),
+        ("CLOSURES", CLOSURES),
     ):
         unknown = set(table) - declared
         if unknown:
             raise BuildError(f"{table_name} for unknown layers: {sorted(unknown)}")
 
 
-def check_within_bbox(features: list[Feature]) -> None:
-    """Every vertex falls inside the METAREA VI envelope."""
-    lon_min, lat_min, lon_max, lat_max = EXPECTED_BBOX
+def check_within_bbox(
+    features: list[Feature], bbox: tuple[float, float, float, float]
+) -> None:
+    """Every vertex falls inside `bbox` (lon_min, lat_min, lon_max, lat_max)."""
+    lon_min, lat_min, lon_max, lat_max = bbox
     for feature in features:
         for lon, lat in _vertices(feature):
             if not (lon_min <= lon <= lon_max and lat_min <= lat <= lat_max):
                 props = feature["properties"]
                 raise BuildError(f"{props}: vertex ({lon}, {lat}) outside METAREA VI")
+
+
+def check_polygons_tile(polygons: list[Feature]) -> None:
+    """The zone polygons share edges but no area, and leave no hole between them.
+
+    No overlap means no stretch of sea belongs to two zones; a single polygon
+    without holes for their union means no stretch between zones belongs to none.
+    """
+    shapes = [_shape(feature) for feature in polygons]
+    for i, first in enumerate(shapes):
+        for j in range(i + 1, len(shapes)):
+            overlap = first.intersection(shapes[j]).area
+            if overlap > OVERLAP_TOLERANCE:
+                codes = [_code(polygons[i]), _code(polygons[j])]
+                raise BuildError(
+                    f"zones {codes} overlap by {overlap:.6f} square degrees"
+                )
+    union = unary_union(shapes)
+    if union.geom_type != "Polygon" or list(union.interiors):
+        raise BuildError("the zone polygons leave a gap between them")
+
+
+def _shape(feature: Feature) -> Polygon:
+    (ring,) = feature["geometry"]["coordinates"]  # type: ignore[index]
+    return Polygon(ring)
+
+
+def _code(feature: Feature) -> str:
+    return feature["properties"]["code"]  # type: ignore[index]
 
 
 def _vertices(feature: Feature) -> list[list[float]]:
@@ -465,12 +588,15 @@ def _vertices(feature: Feature) -> list[list[float]]:
 
 
 def geometry_version(lines: list[Feature]) -> str:
-    """Short hash of every zone's code and corrected vertices.
+    """Short hash of every zone's code, corrected vertices and inland closure.
 
     It changes when, and only when, a boundary or a code changes: labels and
     their positions are presentation and do not invalidate the cut geometry.
     """
-    payload = [[zone.code, line_coordinates(line)] for zone, line in zip(ZONES, lines)]
+    payload = [
+        [zone.code, line_coordinates(line), CLOSURES.get(zone.source, ())]
+        for zone, line in zip(ZONES, lines)
+    ]
     canonical = json.dumps(payload, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:VERSION_LENGTH]
 
@@ -487,12 +613,10 @@ def build() -> BuildOutputs:
     check_tables()
     lines = [build_line_feature(zone) for zone in ZONES]
     labels = [build_label_feature(zone, line) for zone, line in zip(ZONES, lines)]
-    polygons = [
-        build_polygon_feature(zone, line)
-        for zone, line in zip(ZONES, lines)
-        if is_closed(line)
-    ]
-    check_within_bbox(lines + labels + polygons)
+    polygons = [build_polygon_feature(zone, line) for zone, line in zip(ZONES, lines)]
+    check_within_bbox(lines + labels, EXPECTED_BBOX)
+    check_within_bbox(polygons, POLYGON_BBOX)
+    check_polygons_tile(polygons)
     version = geometry_version(lines)
     return BuildOutputs(
         version=version,
