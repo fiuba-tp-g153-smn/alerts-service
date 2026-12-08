@@ -10,6 +10,7 @@ from container import (
     get_alert_service,
     get_job_processor,
     get_logger,
+    get_metarea_service,
     get_mysql_repo,
     get_taviso_repo,
 )
@@ -27,6 +28,7 @@ from ports.mysql_repository import IMySQLRepository
 from ports.taviso_repository import ITavisoReadRepository
 from services.alert_generation_service import AlertGenerationService
 from services.alert_job_processor import AlertJobProcessor
+from services.metarea_service import MetareaService
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
@@ -165,6 +167,7 @@ async def get_phenomena(
 )
 async def get_alert_limits(
     service: AlertGenerationService = Depends(get_alert_service),
+    metarea: MetareaService = Depends(get_metarea_service),
     logger=Depends(get_logger),
 ):
     """
@@ -172,10 +175,17 @@ async def get_alert_limits(
 
     Returns:
     - **max_vertex_count**: maximum number of vertices an input polygon may have.
+    - **metarea_enabled**: whether the METAREA VI sea cut scopes are available.
+    - **metarea_version**: version of the METAREA VI zone geometry, or null.
     """
     try:
         max_vertex_count = await service.get_max_vertex_count()
-        return AlertLimits(max_vertex_count=max_vertex_count)
+        capability = await metarea.capability()
+        return AlertLimits(
+            max_vertex_count=max_vertex_count,
+            metarea_enabled=capability.enabled,
+            metarea_version=capability.version,
+        )
     except Exception as e:
         logger.error(f"get_alert_limits: unexpected error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e)) from e

@@ -78,9 +78,16 @@ class Phenomenon(BaseModel):
 
 
 class AlertLimits(BaseModel):
-    """Limits for alert generation derived from the database schema."""
+    """Limits for alert generation derived from the database schema.
+
+    Also advertises METAREA VI support: the frontend offers the sea cut scopes
+    only when `metarea_enabled`, and compares `metarea_version` with the version
+    of its own copy of the zone lines.
+    """
 
     max_vertex_count: int
+    metarea_enabled: bool = False
+    metarea_version: Optional[str] = None
 
 
 class MetareaZone(BaseModel):
