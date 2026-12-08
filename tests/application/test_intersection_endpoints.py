@@ -3,7 +3,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from shapely.geometry import box, shape
+
+from domain.models import (
+    AffectedZone,
+    CoverageScope,
+    MetareaDisabledError,
+    MetareaLayerUnavailableError,
+)
 from services.geo_intersection_service import GeoIntersectionService
+from services.metarea_service import MetareaService
 
 _VALID_POLYGON = {
     "type": "Polygon",
@@ -275,3 +284,106 @@ def test_layer_refresh_history_limit_above_max_returns_422(app_client):
     response = app_client.get("/intersect/layer-refresh-history?limit=101")
 
     assert response.status_code == 422
+
+
+# --- /intersect/coverage ---
+
+
+def test_intersect_coverage_forwards_scope_and_level(app_client, mock_service):
+    mock_service.intersect_coverage.return_value = _EMPTY_FEATURE_COLLECTION
+
+    response = app_client.post(
+        "/intersect/coverage?scope=land_sea&detail_level=3", json=_VALID_POLYGON
+    )
+
+    assert response.status_code == 200
+    mock_service.intersect_coverage.assert_called_once_with(
+        _VALID_POLYGON, CoverageScope.LAND_SEA, 3
+    )
+
+
+def test_intersect_coverage_defaults_to_land_at_level_five(app_client, mock_service):
+    mock_service.intersect_coverage.return_value = _EMPTY_FEATURE_COLLECTION
+
+    app_client.post("/intersect/coverage", json=_VALID_POLYGON)
+
+    mock_service.intersect_coverage.assert_called_once_with(
+        _VALID_POLYGON, CoverageScope.LAND, 5
+    )
+
+
+def test_intersect_coverage_unknown_scope_returns_422(app_client):
+    response = app_client.post("/intersect/coverage?scope=air", json=_VALID_POLYGON)
+
+    assert response.status_code == 422
+
+
+def test_intersect_coverage_sea_while_disabled_returns_409(app_client, mock_service):
+    mock_service.intersect_coverage.side_effect = MetareaDisabledError("off")
+
+    response = app_client.post("/intersect/coverage?scope=sea", json=_VALID_POLYGON)
+
+    assert response.status_code == 409
+
+
+def test_intersect_coverage_sea_layer_not_built_returns_503(app_client, mock_service):
+    mock_service.intersect_coverage.side_effect = MetareaLayerUnavailableError("L5")
+
+    response = app_client.post("/intersect/coverage?scope=sea", json=_VALID_POLYGON)
+
+    assert response.status_code == 503
+
+
+# --- /intersect/metarea ---
+
+
+@pytest.fixture
+def mock_metarea_service(app_client):
+    from main import app
+    from container import get_metarea_service
+
+    service = AsyncMock(spec=MetareaService)
+    app.dependency_overrides[get_metarea_service] = lambda: service
+    return service
+
+
+def test_intersect_metarea_lists_zones_with_their_covered_sea(
+    app_client, mock_metarea_service
+):
+    covered = box(-55, -40, -50, -37)
+    mock_metarea_service.affected_zones.return_value = [
+        AffectedZone("A", "A (MAR DEL PLATA)", "Zona A", covered)
+    ]
+    mock_metarea_service.version.return_value = "a6acb0786efd"
+
+    response = app_client.post("/intersect/metarea", json=_VALID_POLYGON)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["version"] == "a6acb0786efd"
+    (zone,) = body["zones"]
+    assert (zone["code"], zone["label"], zone["name"]) == (
+        "A",
+        "A (MAR DEL PLATA)",
+        "Zona A",
+    )
+    assert shape(zone["intersection"]).equals(covered)
+    mock_metarea_service.affected_zones.assert_called_once_with(_VALID_POLYGON)
+
+
+def test_intersect_metarea_while_disabled_returns_409(app_client, mock_metarea_service):
+    mock_metarea_service.affected_zones.side_effect = MetareaDisabledError("off")
+
+    response = app_client.post("/intersect/metarea", json=_VALID_POLYGON)
+
+    assert response.status_code == 409
+
+
+def test_intersect_metarea_sea_layer_not_built_returns_503(
+    app_client, mock_metarea_service
+):
+    mock_metarea_service.affected_zones.side_effect = MetareaLayerUnavailableError("L7")
+
+    response = app_client.post("/intersect/metarea", json=_VALID_POLYGON)
+
+    assert response.status_code == 503

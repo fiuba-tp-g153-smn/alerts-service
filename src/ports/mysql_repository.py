@@ -19,8 +19,14 @@ class IMySQLRepository(ABC):
         polygon: str,
         gif_general: str,
         gif_zoom: str,
+        metarea_zones: str = "",
     ) -> int:
-        """Insert alert record and return ID."""
+        """Insert alert record and return ID.
+
+        `metarea_zones` are the comma-separated METAREA VI zone codes; when
+        empty, Zonas_metarea is left out of the insert and takes its default,
+        so alerts keep working where the column does not exist yet.
+        """
 
     @abstractmethod
     def get_pending_alerts(self, since_id: Optional[int] = None) -> List[dict]:
@@ -48,6 +54,13 @@ class IMySQLRepository(ABC):
 
         Used to validate the affected-area HTML before insertion. Raises if the
         limit cannot be determined (column missing or no length defined)."""
+
+    @abstractmethod
+    def get_zonas_max_length(self) -> int:
+        """Return the VARCHAR character limit of taviso_temporal.Zonas_metarea.
+
+        Used to validate the METAREA VI zone codes before insertion. Raises if
+        the limit cannot be determined (column missing or no length defined)."""
 
     @abstractmethod
     def get_phenomenon_text(self, code: int) -> Optional[str]:

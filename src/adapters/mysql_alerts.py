@@ -47,8 +47,21 @@ PHENOMENA = {
 class MySQLAlertsRepository(IMySQLRepository):
     """MySQL implementation for alert operations."""
 
-    def __init__(self, host: str, port: int, database: str, user: str, password: str):
-        """Initialize MySQL connection pool."""
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        host: str,
+        port: int,
+        database: str,
+        user: str,
+        password: str,
+        read_zonas: bool = False,
+    ):
+        """Initialize MySQL connection pool.
+
+        `read_zonas` adds Zonas_metarea to the pending alerts query; leave it off
+        where the column may not exist yet (METAREA VI disabled).
+        """
+        self.read_zonas = read_zonas
         self.pool = pooling.MySQLConnectionPool(
             pool_name="alerts_pool",
             pool_size=5,
@@ -88,17 +101,27 @@ class MySQLAlertsRepository(IMySQLRepository):
         polygon: str,
         gif_general: str,
         gif_zoom: str,
+        metarea_zones: str = "",
     ) -> int:
-        """Insert alert record and return the generated ID."""
+        """Insert alert record and return the generated ID.
+
+        Zonas_metarea is written only when there are zones, so an alert without
+        them is the same insert as before the column existed.
+        """
+        columns = ["fenomeno", "area", "poligono", "Gif_general", "Gif_zoom"]
+        values = [phenomenon, area, polygon, gif_general, gif_zoom]
+        if metarea_zones:
+            columns.append("Zonas_metarea")
+            values.append(metarea_zones)
+        placeholders = ", ".join(["%s"] * len(values))
         conn = self.pool.get_connection()
         cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO taviso_temporal"
-                " (fenomeno, area, poligono, Gif_general, Gif_zoom)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                (phenomenon, area, polygon, gif_general, gif_zoom),
+                f"INSERT INTO taviso_temporal ({', '.join(columns)})"
+                f" VALUES ({placeholders})",
+                tuple(values),
             )
             conn.commit()
             return cursor.lastrowid
@@ -114,10 +137,11 @@ class MySQLAlertsRepository(IMySQLRepository):
         cursor = None
         try:
             cursor = conn.cursor(dictionary=True)
+            zonas = ", Zonas_metarea" if self.read_zonas else ""
             cursor.execute(
-                """
+                f"""
                 SELECT IdAviso_temporal, Fenomeno, Area, Poligono,
-                       Gif_general, Gif_zoom
+                       Gif_general, Gif_zoom{zonas}
                 FROM taviso_temporal
                 WHERE Procesado = 'N'
                   AND (%s IS NULL OR IdAviso_temporal > %s)
@@ -157,6 +181,10 @@ class MySQLAlertsRepository(IMySQLRepository):
     def get_area_max_length(self) -> int:
         """Return the VARCHAR character limit of taviso_temporal.Area."""
         return self._get_column_max_length("Area")
+
+    def get_zonas_max_length(self) -> int:
+        """Return the VARCHAR character limit of taviso_temporal.Zonas_metarea."""
+        return self._get_column_max_length("Zonas_metarea")
 
     def _get_column_max_length(self, column: str) -> int:
         """Return the CHARACTER_MAXIMUM_LENGTH of a taviso_temporal column."""

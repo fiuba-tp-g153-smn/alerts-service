@@ -25,6 +25,10 @@
     "retention_days": 30,
     "max_rows": 100000
   },
+  "metarea": {
+    "enabled": false,
+    "read_taviso_zones": false
+  },
   "detail_level_tolerances": {
     "1": 0.2,
     "2": 0.1,

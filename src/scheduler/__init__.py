@@ -20,6 +20,7 @@ from ports.geo_layer_processor import IGeoLayerProcessor
 from services.geo_layer_sync_service import GeoLayerSyncService
 from services.geo_layer_sync_service import _extract_date, _retry_async
 from services.layer_refresh_service import LayerRefreshService
+from services.metarea_sea_layer_service import MetareaSeaLayerService
 from services.layer_sync_retrier import LayerSyncRetrier
 
 _RAW_TMP_FILES = ["pais_raw_tmp.geojson", "departamentos_raw_tmp.geojson"]
@@ -400,7 +401,10 @@ async def setup_scheduler(
 
     storage = S3ObjectStorage(settings, logger)
     processor = GeoLayerProcessor(logger)
-    sync_service = GeoLayerSyncService(settings, storage, processor, logger)
+    derived_layers = [MetareaSeaLayerService(settings, storage, processor, logger)]
+    sync_service = GeoLayerSyncService(
+        settings, storage, processor, logger, derived_layers
+    )
     await sync_service.ensure_all()
     layers_ok = await sync_service.regenerate()
     alerts_ok = await _ensure_alert_layers(settings, logger, processor)
@@ -414,7 +418,9 @@ async def setup_scheduler(
     from container import get_history_repo
 
     history = get_history_repo()
-    refresh_service = LayerRefreshService(settings, storage, processor, logger)
+    refresh_service = LayerRefreshService(
+        settings, storage, processor, logger, derived_layers
+    )
 
     scheduler = AsyncIOScheduler(timezone="UTC")
 

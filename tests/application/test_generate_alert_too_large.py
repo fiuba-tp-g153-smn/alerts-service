@@ -27,7 +27,7 @@ class _RecordingProcessor:
     def __init__(self):
         self.submissions = []
 
-    def try_submit(self, geometry, phenomenon_code, phenomenon_text):
+    def try_submit(self, geometry, phenomenon_code, phenomenon_text, scope=None):
         self.submissions.append((phenomenon_code, phenomenon_text))
         return "job-123"
 

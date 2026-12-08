@@ -15,9 +15,15 @@ from shapely import wkb as shapely_wkb
 from shapely.geometry import Point, shape
 
 from domain.alert_job import WATERMARK_MISSING, PreparedAlert
-from domain.models import AreaTooLargeError, PolygonTooLargeError
+from domain.models import (
+    AffectedZone,
+    AreaTooLargeError,
+    CoverageScope,
+    PolygonTooLargeError,
+)
 from ports.mysql_repository import IMySQLRepository
 from services.geo_intersection_service import GeoIntersectionService
+from services.metarea_service import MetareaService
 from settings import Settings
 
 _WORKER_PATH = os.path.join(
@@ -81,12 +87,14 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
         geo_service: GeoIntersectionService,
         settings: Settings,
         logger: Logger,
+        metarea_service: MetareaService,
     ):
-        """Initialize with MySQL repository, geo service, settings and logger."""
+        """Initialize with MySQL repository, geo services, settings and logger."""
         self.mysql_repo = mysql_repo
         self.geo_service = geo_service
         self.settings = settings
         self.logger = logger
+        self.metarea_service = metarea_service
 
     async def validate_request(
         self, geometry: dict, phenomenon_code: int
@@ -120,8 +128,12 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
             return ()
         return (WATERMARK_MISSING,)
 
-    async def generate_alert(  # pylint: disable=too-many-locals
-        self, geometry: dict, phenomenon_code: int, phenomenon_text: str | None = None
+    async def generate_alert(  # pylint: disable=too-many-locals,too-many-statements
+        self,
+        geometry: dict,
+        phenomenon_code: int,
+        phenomenon_text: str | None = None,
+        scope: CoverageScope = CoverageScope.LAND,
     ) -> dict:
         """Generate alert from geometry and phenomenon code.
 
@@ -140,6 +152,11 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
          - gif_area_url: URL path to area GIF
          - gif_gral_url: URL path to country GIF
          - affected_departments_count: Number of affected departments
+         - metarea_zones: Codes of the METAREA VI zones covered, in order
+
+         `scope` is what the polygon was cut against: departments are listed
+         for land and land_sea, METAREA VI zones for sea and land_sea. With
+         `metarea.enabled` off every scope behaves as land.
         """
         t0 = time.perf_counter()
 
@@ -151,19 +168,33 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
         else:
             polygon_str = self._format_polygon(geometry)
 
-        # 2. Calculate intersection with departments (reuse existing service)
+        scope = self._effective_scope(scope)
+
+        # 2. Calculate intersection with departments (reuse existing service);
+        # a sea-only alert has none by definition.
         self.logger.info(f"Calculating intersections for phenomenon {phenomenon_code}")
         t_intersect = time.perf_counter()
-        departments = await self.geo_service.intersect_departments(geometry)
+        departments = (
+            []
+            if scope is CoverageScope.SEA
+            else await self.geo_service.intersect_departments(geometry)
+        )
         intersection_ms = int((time.perf_counter() - t_intersect) * 1000)
 
         # 3. Filter departments spatially (DB read off the event loop so a MySQL
-        # stall can never block the loop / freeze the whole service).
+        # stall can never block the loop / freeze the whole service). The full
+        # list is read for every scope: the render worker draws it.
         t_filter = time.perf_counter()
         all_departments = await asyncio.to_thread(self.mysql_repo.get_departments)
-        affected_departments = await self._filter_departments_by_departments(
-            geometry, departments, all_departments
+        affected_departments = (
+            []
+            if scope is CoverageScope.SEA
+            else await self._filter_departments_by_departments(
+                geometry, departments, all_departments
+            )
         )
+        zones = await self._affected_zones(geometry, scope)
+        zones_str = ",".join(zone.code for zone in zones)
         filter_ms = int((time.perf_counter() - t_filter) * 1000)
 
         self.logger.info(
@@ -199,6 +230,7 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
             # MySQL DataError. Only knowable now (depends on the intersection result).
             t_persist = time.perf_counter()
             await self._validate_area_size(area_html, len(affected_departments))
+            await self._validate_zones_size(zones_str)
 
             # Extract just the filename from full path (persisted in DB, used for URL)
             gif_area_filename = os.path.basename(worker_result["gif_area"])
@@ -212,6 +244,7 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
                 polygon_str,
                 gif_general=gif_gral_filename,
                 gif_zoom=gif_area_filename,
+                metarea_zones=zones_str,
             )
             persist_ms = int((time.perf_counter() - t_persist) * 1000)
         except Exception:
@@ -236,11 +269,32 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
             "gif_area_filename": gif_area_filename,
             "gif_gral_filename": gif_gral_filename,
             "affected_departments_count": len(affected_departments),
+            "metarea_zones": [zone.code for zone in zones],
             "intersection_ms": intersection_ms,
             "filter_ms": filter_ms,
             "render_ms": render_ms,
             "persist_ms": persist_ms,
         }
+
+    def _effective_scope(self, scope: CoverageScope) -> CoverageScope:
+        """The requested scope, or land while METAREA VI is off."""
+        if scope is CoverageScope.LAND or self.metarea_service.enabled:
+            return scope
+        self.logger.warning("Scope %s requested with metarea off; using land", scope)
+        return CoverageScope.LAND
+
+    async def _affected_zones(
+        self, geometry: dict, scope: CoverageScope
+    ) -> list[AffectedZone]:
+        """The METAREA VI zones the alert covers; none for a land-only alert.
+
+        Never computed for land: a polygon cut against land at a coarse detail
+        level juts a few kilometres past the level-7 coastline, which would list
+        zones the alert does not cover.
+        """
+        if scope is CoverageScope.LAND:
+            return []
+        return await self.metarea_service.affected_zones(geometry)
 
     def _remove_files(self, *paths: str) -> None:
         """Best-effort removal of files — cleanup for orphaned render output."""
@@ -657,6 +711,22 @@ class AlertGenerationService:  # pylint: disable=too-few-public-methods
             actual_chars=len(area_html),
             affected_count=affected_count,
         )
+
+    async def _validate_zones_size(self, zones_str: str) -> None:
+        """Raise ValueError if the zone codes exceed taviso_temporal.Zonas_metarea.
+
+        All 14 codes take 85 characters against a 200-character column, so this
+        only trips on a narrower column than agreed. Skipped when there are no
+        zones, as the column may not exist yet where METAREA VI is off.
+        """
+        if not zones_str:
+            return
+        max_chars = await asyncio.to_thread(self.mysql_repo.get_zonas_max_length)
+        if len(zones_str) > max_chars:
+            raise ValueError(
+                f"METAREA VI zones take {len(zones_str)} characters, exceeding the"
+                f" Zonas_metarea column limit of {max_chars}"
+            )
 
     def _format_polygon(self, geometry: dict) -> str:
         """Format geometry coordinates for database storage.

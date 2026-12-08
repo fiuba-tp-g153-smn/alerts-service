@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from domain.models import CoverageScope
+
 
 class GeoJSONInput(BaseModel):
     """Pydantic model for validating GeoJSON input (Geometry, Feature, or FeatureCollection)."""
@@ -68,6 +70,14 @@ class AlertCreateRequest(BaseModel):
         ..., ge=1, le=92, description="Weather phenomenon code (1-92)"
     )
     geojson: GeoJSONInput
+    scope: CoverageScope = Field(
+        CoverageScope.LAND,
+        description=(
+            "What the polygon was cut against (see /intersect/coverage): land"
+            " lists departments, sea METAREA VI zones, land_sea both. Behaves as"
+            " land while metarea.enabled is off."
+        ),
+    )
 
 
 class Phenomenon(BaseModel):
@@ -78,9 +88,34 @@ class Phenomenon(BaseModel):
 
 
 class AlertLimits(BaseModel):
-    """Limits for alert generation derived from the database schema."""
+    """Limits for alert generation derived from the database schema.
+
+    Also advertises METAREA VI support: the frontend offers the sea cut scopes
+    only when `metarea_enabled`, and compares `metarea_version` with the version
+    of its own copy of the zone lines.
+    """
 
     max_vertex_count: int
+    metarea_enabled: bool = False
+    metarea_version: Optional[str] = None
+
+
+class MetareaZone(BaseModel):
+    """A METAREA VI zone an alert polygon covers."""
+
+    code: str = Field(description="Stored in Zonas_metarea, e.g. CENTRO_OESTE")
+    label: str = Field(description="Shown to users, e.g. CENTRO OESTE")
+    name: str
+    intersection: Dict[str, Any] = Field(
+        description="GeoJSON geometry of the zone's sea the polygon covers"
+    )
+
+
+class MetareaZonesResponse(BaseModel):
+    """The zones an alert polygon covers, in the bulletin's order."""
+
+    version: str
+    zones: List[MetareaZone]
 
 
 class AlertSummary(BaseModel):
@@ -96,6 +131,13 @@ class AlertSummary(BaseModel):
     polygon: str
     start_datetime: datetime
     end_datetime: datetime
+    metarea_zones: List[str] = Field(
+        default_factory=list,
+        description=(
+            "METAREA VI zone codes, in the bulletin's order; empty until"
+            " metarea.read_taviso_zones is on"
+        ),
+    )
 
     @field_validator("start_datetime", "end_datetime", mode="before")
     @classmethod
@@ -160,3 +202,10 @@ class PendingAlertSummary(BaseModel):
     polygon: str
     gif_gral_url: str
     gif_area_url: str
+    metarea_zones: List[str] = Field(
+        default_factory=list,
+        description=(
+            "METAREA VI zone codes, in the bulletin's order; empty while"
+            " metarea.enabled is off"
+        ),
+    )

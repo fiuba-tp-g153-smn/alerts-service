@@ -10,6 +10,7 @@ from container import (
     get_alert_service,
     get_job_processor,
     get_logger,
+    get_metarea_service,
     get_mysql_repo,
     get_taviso_repo,
 )
@@ -22,11 +23,12 @@ from controller.schemas import (
     PendingAlertSummary,
     Phenomenon,
 )
-from domain.models import PolygonTooLargeError
+from domain.models import PolygonTooLargeError, parse_zone_codes
 from ports.mysql_repository import IMySQLRepository
 from ports.taviso_repository import ITavisoReadRepository
 from services.alert_generation_service import AlertGenerationService
 from services.alert_job_processor import AlertJobProcessor
+from services.metarea_service import MetareaService
 
 router = APIRouter(prefix="/alerts", tags=["Alerts"])
 
@@ -51,6 +53,8 @@ async def generate_alert(
     Request body:
     - **phenomenon_code**: Integer code for the weather phenomenon (1-92)
     - **geojson**: GeoJSON Geometry, Feature, or FeatureCollection
+    - **scope** (optional, default `land`): what the polygon was cut against;
+      decides whether departments, METAREA VI zones or both are stored
 
     The request is validated synchronously (so an invalid phenomenon returns
     `400` and an oversized polygon returns `413`), then the heavy work
@@ -79,7 +83,9 @@ async def generate_alert(
         logger.warning(f"generate_alert: bad request: {e}")
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    job_id = processor.try_submit(geometry, phenomenon_code, prepared.phenomenon_text)
+    job_id = processor.try_submit(
+        geometry, phenomenon_code, prepared.phenomenon_text, scope=request.scope
+    )
     if job_id is None:
         logger.warning("generate_alert: queue full, rejecting submission")
         raise HTTPException(
@@ -165,6 +171,7 @@ async def get_phenomena(
 )
 async def get_alert_limits(
     service: AlertGenerationService = Depends(get_alert_service),
+    metarea: MetareaService = Depends(get_metarea_service),
     logger=Depends(get_logger),
 ):
     """
@@ -172,10 +179,17 @@ async def get_alert_limits(
 
     Returns:
     - **max_vertex_count**: maximum number of vertices an input polygon may have.
+    - **metarea_enabled**: whether the METAREA VI sea cut scopes are available.
+    - **metarea_version**: version of the METAREA VI zone geometry, or null.
     """
     try:
         max_vertex_count = await service.get_max_vertex_count()
-        return AlertLimits(max_vertex_count=max_vertex_count)
+        capability = await metarea.capability()
+        return AlertLimits(
+            max_vertex_count=max_vertex_count,
+            metarea_enabled=capability.enabled,
+            metarea_version=capability.version,
+        )
     except Exception as e:
         logger.error(f"get_alert_limits: unexpected error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -234,6 +248,7 @@ async def get_pending_alerts(
                 polygon=row["Poligono"],
                 gif_gral_url=f"/alerts/{row['Gif_general']}",
                 gif_area_url=f"/alerts/{row['Gif_zoom']}",
+                metarea_zones=parse_zone_codes(row.get("Zonas_metarea")),
             )
             for row in rows
         ]
@@ -283,6 +298,7 @@ async def get_alerts(
                 polygon=row["Poligono"],
                 start_datetime=row["FechaHora"],
                 end_datetime=row["FechaFin"],
+                metarea_zones=parse_zone_codes(row.get("Zonas_metarea")),
             )
             for row in rows
         ]

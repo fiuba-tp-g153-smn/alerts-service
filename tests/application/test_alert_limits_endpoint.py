@@ -2,10 +2,14 @@
 
 from typing import Dict, List, Optional, Tuple
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi.testclient import TestClient
 
-from container import get_mysql_repo
+from container import get_metarea_service, get_mysql_repo
+from domain.models import MetareaCapability
+from services.metarea_service import MetareaService
 from ports.mysql_repository import IMySQLRepository
 
 
@@ -24,8 +28,13 @@ class FakeMySQLRepository(IMySQLRepository):
     def get_departments(self) -> List[dict]:
         return []
 
-    def insert_alert(self, phenomenon, area, polygon, gif_general, gif_zoom) -> int:
+    def insert_alert(
+        self, phenomenon, area, polygon, gif_general, gif_zoom, metarea_zones=""
+    ) -> int:
         return 0
+
+    def get_zonas_max_length(self) -> int:
+        return 200
 
     def get_pending_alerts(self, since_id: Optional[int] = None) -> List[dict]:
         return []
@@ -64,7 +73,7 @@ def test_limits_returns_max_vertex_count(client_with_limit):
 
     assert resp.status_code == 200
     # (1000 + 1) // 16 == 62
-    assert resp.json() == {"max_vertex_count": 62}
+    assert resp.json()["max_vertex_count"] == 62
 
 
 def test_limits_reflects_db_column_length(client_with_limit):
@@ -74,4 +83,29 @@ def test_limits_reflects_db_column_length(client_with_limit):
 
     assert resp.status_code == 200
     # (255 + 1) // 16 == 16
-    assert resp.json() == {"max_vertex_count": 16}
+    assert resp.json()["max_vertex_count"] == 16
+
+
+@pytest.mark.parametrize(
+    ("capability", "expected"),
+    [
+        (
+            MetareaCapability(enabled=True, version="a6acb0786efd"),
+            (True, "a6acb0786efd"),
+        ),
+        (MetareaCapability(enabled=False, version=None), (False, None)),
+    ],
+)
+def test_limits_advertise_metarea_support(client_with_limit, capability, expected):
+    from main import app
+
+    metarea = AsyncMock(spec=MetareaService)
+    metarea.capability.return_value = capability
+    app.dependency_overrides[get_metarea_service] = lambda: metarea
+    try:
+        resp = client_with_limit(1000).get("/alerts/limits")
+    finally:
+        app.dependency_overrides.pop(get_metarea_service, None)
+
+    body = resp.json()
+    assert (body["metarea_enabled"], body["metarea_version"]) == expected

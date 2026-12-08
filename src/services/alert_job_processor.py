@@ -9,7 +9,7 @@ from typing import Optional
 from uuid import uuid4
 
 from domain.alert_job import AlertJob, AlertJobRecord, JobStatus
-from domain.models import AreaTooLargeError
+from domain.models import AreaTooLargeError, CoverageScope
 from ports.job_store import IJobStore
 from services.alert_generation_service import AlertGenerationService
 
@@ -79,13 +79,17 @@ class AlertJobProcessor:  # pylint: disable=too-many-instance-attributes
         )
 
     def try_submit(
-        self, geometry: dict, phenomenon_code: int, phenomenon_text: str
+        self,
+        geometry: dict,
+        phenomenon_code: int,
+        phenomenon_text: str,
+        scope: CoverageScope = CoverageScope.LAND,
     ) -> Optional[str]:
         """Enqueue a job and return its id, or None if closing/queue is full."""
         if self._closing:
             return None
         job_id = uuid4().hex
-        job = AlertJob(job_id, geometry, phenomenon_code, phenomenon_text)
+        job = AlertJob(job_id, geometry, phenomenon_code, phenomenon_text, scope)
         try:
             self._queue.put_nowait(job)
         except asyncio.QueueFull:
@@ -214,6 +218,7 @@ class AlertJobProcessor:  # pylint: disable=too-many-instance-attributes
                     job.geometry,
                     job.phenomenon_code,
                     phenomenon_text=job.phenomenon_text,
+                    scope=job.scope,
                 ),
                 timeout=self._job_timeout,
             )
