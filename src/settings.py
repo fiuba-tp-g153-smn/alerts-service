@@ -32,6 +32,9 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
 
     # Geospatial
     data_dir: str = "/app/data"
+    # Committed METAREA VI geometry built by scripts/metarea_vi/ (zone polygons
+    # and the neighbour-country land mask); the image copies it, dev mounts it.
+    metarea_resources_dir: str = "/app/resources/metarea_vi"
     country_geojson_url: str = (
         "https://wms.ign.gob.ar/geoserver/ows"
         "?service=WFS&version=1.0.0&request=GetFeature"
@@ -206,6 +209,9 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
         self.settings_file = os.getenv("SETTINGS_FILE", self.settings_file)
 
         self.data_dir = os.getenv("DATA_DIR", self.data_dir)
+        self.metarea_resources_dir = os.getenv(
+            "METAREA_RESOURCES_DIR", self.metarea_resources_dir
+        )
         self.country_geojson_url = os.getenv(
             "COUNTRY_GEOJSON_URL", self.country_geojson_url
         )
@@ -251,6 +257,7 @@ class Settings:  # pylint: disable=too-many-instance-attributes,too-few-public-m
         logger.info("APP_ENV: %s", self.app_env)
         logger.info("SETTINGS_FILE: %s", self.settings_file)
         logger.info("DATA_DIR: %s", self.data_dir)
+        logger.info("METAREA_RESOURCES_DIR: %s", self.metarea_resources_dir)
         logger.info("COUNTRY_GEOJSON_URL: %s", self.country_geojson_url)
         logger.info("DEPARTMENTS_GEOJSON_URL: %s", self.departments_geojson_url)
         logger.info("LAYER_UPDATE_CRON: %s", self.layer_update_cron)
