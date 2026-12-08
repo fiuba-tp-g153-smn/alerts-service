@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ports.derived_layer import IDerivedLayer
 from ports.geo_layer_processor import IGeoLayerProcessor
 from ports.object_storage import IObjectStorage, StorageUnavailableError
 from services.geo_layer_sync_service import GeoLayerSyncService
@@ -414,3 +415,53 @@ async def test_regenerate_returns_false_when_a_layer_fails(
     service._needs_regen = [(layer, [(1, 0.001)])]
 
     assert await service.regenerate() is False
+
+
+# ── derived layers ────────────────────────────────────────────────────────────
+
+
+class _RecordingDerivedLayer(IDerivedLayer):
+    """Derived-layer double: records each ensure() and answers `ready`."""
+
+    def __init__(self, ready: bool = True):
+        self.ready = ready
+        self.calls: list[bool] = []
+
+    async def ensure(self, use_s3: bool) -> bool:
+        self.calls.append(use_s3)
+        return self.ready
+
+
+def _with_derived(service, derived):
+    return GeoLayerSyncService(
+        service.settings, service.storage, service.processor, service.logger, [derived]
+    )
+
+
+async def test_regenerate_brings_derived_layers_up_to_date_last(service):
+    derived = _RecordingDerivedLayer()
+    sync = _with_derived(service, derived)
+    await sync.ensure_all()
+
+    assert await sync.regenerate() is True
+    assert derived.calls == [True]
+
+
+async def test_regenerate_reports_a_derived_layer_that_is_not_ready(service):
+    sync = _with_derived(service, _RecordingDerivedLayer(ready=False))
+    await sync.ensure_all()
+
+    assert await sync.regenerate() is False
+
+
+async def test_regenerate_builds_derived_layers_local_only_while_s3_degraded(
+    service, mock_storage
+):
+    mock_storage.list_keys.side_effect = StorageUnavailableError("refused")
+    derived = _RecordingDerivedLayer()
+    sync = _with_derived(service, derived)
+    await sync.ensure_all()
+
+    await sync.regenerate()
+
+    assert derived.calls == [False]

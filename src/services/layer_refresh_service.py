@@ -3,10 +3,12 @@
 import asyncio
 import os
 import time
+from collections.abc import Sequence
 from logging import Logger
 from typing import TYPE_CHECKING
 
 from domain.models import LayerRefreshResult
+from ports.derived_layer import IDerivedLayer
 from ports.geo_layer_processor import IGeoLayerProcessor
 from ports.object_storage import IObjectStorage
 
@@ -23,12 +25,19 @@ class LayerRefreshService:  # pylint: disable=too-few-public-methods
         storage: IObjectStorage,
         processor: IGeoLayerProcessor,
         logger: Logger,
+        derived_layers: Sequence[IDerivedLayer] = (),
     ):
-        """Initialise with application settings, an object storage client, and a logger."""
+        """Initialise with application settings, an object storage client, and a logger.
+
+        `derived_layers` are rebuilt from the refreshed layers at the end of each
+        run; without that they would keep describing last week's land until the
+        next restart, since this job does not go through the startup sync.
+        """
         self.settings = settings
         self.storage = storage
         self.processor = processor
         self.logger = logger
+        self.derived_layers = tuple(derived_layers)
 
     def _simplified_fnames(self) -> list[str]:
         """Return simplified GeoJSON filenames (with tolerance) for all configured layers."""
@@ -92,6 +101,14 @@ class LayerRefreshService:  # pylint: disable=too-few-public-methods
         )
         await self.processor.simplify(deptos_tmp, out, tolerance)
 
+    async def _refresh_derived_layers(self) -> None:
+        """Rebuild every derived layer from the files just refreshed."""
+        for derived in self.derived_layers:
+            if not await derived.ensure(use_s3=True):
+                raise RuntimeError(
+                    f"{type(derived).__name__} could not be rebuilt after the refresh"
+                )
+
     def _cleanup_tmp(self, country_tmp: str, deptos_tmp: str) -> None:
         self.logger.info("Removing temporary raw files ...")
         for path in (country_tmp, deptos_tmp):
@@ -111,6 +128,7 @@ class LayerRefreshService:  # pylint: disable=too-few-public-methods
             await self._simplify_layers(country_tmp, deptos_tmp)
             self.logger.info("Uploading layers to S3 ...")
             updated_files = await self._upload_files(data_dir)
+            await self._refresh_derived_layers()
             duration = time.monotonic() - start
             self.logger.info(f"Layer refresh completed in {duration:.1f}s")
             return LayerRefreshResult(

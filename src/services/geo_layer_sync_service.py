@@ -3,9 +3,11 @@
 import asyncio
 import glob as _glob
 import os
+from collections.abc import Sequence
 from logging import Logger
 from typing import TYPE_CHECKING
 
+from ports.derived_layer import IDerivedLayer
 from ports.geo_layer_processor import IGeoLayerProcessor
 from ports.object_storage import IObjectStorage, StorageUnavailableError
 
@@ -92,11 +94,14 @@ class GeoLayerSyncService:  # pylint: disable=too-few-public-methods
         storage: IObjectStorage,
         processor: IGeoLayerProcessor,
         logger: Logger,
+        derived_layers: Sequence[IDerivedLayer] = (),
     ):
         self.settings = settings
         self.storage = storage
         self.processor = processor
         self.logger = logger
+        # Built from the layers reconciled here, so brought up to date after them.
+        self.derived_layers = tuple(derived_layers)
         self._needs_regen: list[tuple[dict, list[tuple[int | None, float]]]] = []
         self._s3_online = True
 
@@ -157,7 +162,11 @@ class GeoLayerSyncService:  # pylint: disable=too-few-public-methods
         can never abort application startup — it only leaves that layer missing,
         degrading the endpoints that need it instead of the whole service.
 
-        Returns True if every flagged layer was regenerated.
+        The derived layers are brought up to date last, once the layers they
+        derive from are final; one that cannot be is reported like a failed layer.
+
+        Returns True if every flagged layer was regenerated and every derived
+        layer is ready.
         """
         data_dir = self.settings.data_dir
         all_ok = True
@@ -172,6 +181,9 @@ class GeoLayerSyncService:  # pylint: disable=too-few-public-methods
                     layer["simplified_stem"],
                     exc,
                 )
+
+        for derived in self.derived_layers:
+            all_ok = await derived.ensure(self._use_s3()) and all_ok
 
         self.logger.info("Geo layer regeneration complete.")
         return all_ok

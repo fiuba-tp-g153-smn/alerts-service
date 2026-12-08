@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ports.derived_layer import IDerivedLayer
 from ports.geo_layer_processor import IGeoLayerProcessor
 from ports.object_storage import IObjectStorage
 from services.layer_refresh_service import LayerRefreshService
@@ -172,3 +173,54 @@ async def test_run_records_duration_in_result(service, tmp_raw_files):
 
     assert isinstance(result.duration_seconds, float)
     assert result.duration_seconds >= 0
+
+
+# ── derived layers ────────────────────────────────────────────────────────────
+
+
+class _RecordingDerivedLayer(IDerivedLayer):
+    """Derived-layer double: records each ensure() and answers `ready`."""
+
+    def __init__(self, storage, ready: bool = True):
+        self.storage = storage
+        self.ready = ready
+        self.uploads_seen: list[int] = []
+
+    async def ensure(self, use_s3: bool) -> bool:
+        assert use_s3 is True
+        self.uploads_seen.append(self.storage.upload.call_count)
+        return self.ready
+
+
+def _refresh_with(derived, mock_settings, mock_storage, mock_processor, mock_logger):
+    return LayerRefreshService(
+        mock_settings, mock_storage, mock_processor, mock_logger, [derived]
+    )
+
+
+async def test_run_rebuilds_derived_layers_after_uploading_the_refreshed_ones(
+    mock_settings, mock_storage, mock_processor, mock_logger, tmp_raw_files
+):
+    derived = _RecordingDerivedLayer(mock_storage)
+    refresh = _refresh_with(
+        derived, mock_settings, mock_storage, mock_processor, mock_logger
+    )
+
+    result = await refresh.run()
+
+    assert result.status == "success"
+    assert derived.uploads_seen == [2]  # both refreshed layers were already up
+
+
+async def test_run_fails_when_a_derived_layer_cannot_be_rebuilt(
+    mock_settings, mock_storage, mock_processor, mock_logger, tmp_raw_files
+):
+    derived = _RecordingDerivedLayer(mock_storage, ready=False)
+    refresh = _refresh_with(
+        derived, mock_settings, mock_storage, mock_processor, mock_logger
+    )
+
+    result = await refresh.run()
+
+    assert result.status == "failed"
+    assert "_RecordingDerivedLayer" in result.error
