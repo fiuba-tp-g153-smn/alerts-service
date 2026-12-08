@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from domain.alert_job import AlertJobRecord, JobStatus
 from domain.metrics import JobRow
-from domain.models import AreaTooLargeError
+from domain.models import AreaTooLargeError, CoverageScope
 from services import alert_job_processor as ajp
 from services.alert_job_processor import AlertJobProcessor
 
@@ -344,3 +344,29 @@ async def test_registry_is_bounded(monkeypatch):
     assert proc.get_status("a") is None
     assert proc.get_status("b") is not None
     assert proc.get_status("c") is not None
+
+
+async def test_the_submitted_scope_reaches_generation():
+    service = _make_service(return_value={"alert_id": 7})
+    proc = AlertJobProcessor(service, logging.getLogger("test"), 16, 1)
+    proc.start()
+    try:
+        job_id = proc.try_submit(GEOMETRY, 1, "TORMENTAS", scope=CoverageScope.SEA)
+        await _wait_terminal(proc, job_id)
+
+        assert service.generate_alert.await_args.kwargs["scope"] is CoverageScope.SEA
+    finally:
+        await proc.shutdown(drain=False, timeout=1)
+
+
+async def test_a_job_submitted_without_scope_is_land():
+    service = _make_service(return_value={"alert_id": 7})
+    proc = AlertJobProcessor(service, logging.getLogger("test"), 16, 1)
+    proc.start()
+    try:
+        job_id = proc.try_submit(GEOMETRY, 1, "TORMENTAS")
+        await _wait_terminal(proc, job_id)
+
+        assert service.generate_alert.await_args.kwargs["scope"] is CoverageScope.LAND
+    finally:
+        await proc.shutdown(drain=False, timeout=1)

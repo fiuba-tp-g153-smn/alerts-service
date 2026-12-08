@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
+from domain.models import CoverageScope
+
 # Non-fatal submission warning: the alert renders, but without the SMN watermark.
 WATERMARK_MISSING = "watermark_missing"
 
@@ -25,6 +27,7 @@ class AlertJob:
     geometry: dict
     phenomenon_code: int
     phenomenon_text: str
+    scope: CoverageScope = CoverageScope.LAND
 
 
 @dataclass(frozen=True, slots=True)

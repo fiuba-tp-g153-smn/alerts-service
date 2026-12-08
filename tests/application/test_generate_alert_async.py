@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from container import get_alert_service, get_job_processor
+from domain.models import CoverageScope
 from domain.alert_job import (
     WATERMARK_MISSING,
     AlertJobRecord,
@@ -37,9 +38,11 @@ class _FakeProcessor:
         self._job_id = job_id
         self._statuses = statuses or {}
         self.submissions = []
+        self.scopes = []
 
-    def try_submit(self, geometry, phenomenon_code, phenomenon_text):
+    def try_submit(self, geometry, phenomenon_code, phenomenon_text, scope=None):
         self.submissions.append((phenomenon_code, phenomenon_text))
+        self.scopes.append(scope)
         return self._job_id
 
     def get_status(self, job_id):
@@ -159,3 +162,36 @@ def test_get_job_unknown_returns_404(make_client):
     resp = client.get("/alerts/jobs/nope")
 
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("body_scope", "expected"),
+    [
+        ({}, CoverageScope.LAND),
+        ({"scope": "sea"}, CoverageScope.SEA),
+        ({"scope": "land_sea"}, CoverageScope.LAND_SEA),
+    ],
+)
+def test_post_forwards_the_cut_scope(make_client, body_scope, expected):
+    processor = _FakeProcessor()
+    client = make_client(
+        _FakeAlertService(prepared=PreparedAlert("TORMENTAS", "[-34.60,-58.50]")),
+        processor,
+    )
+
+    resp = client.post(
+        "/alerts", json={"phenomenon_code": 1, "geojson": _GEOJSON, **body_scope}
+    )
+
+    assert resp.status_code == 202
+    assert processor.scopes == [expected]
+
+
+def test_post_rejects_an_unknown_scope(make_client):
+    client = make_client(_FakeAlertService(), _FakeProcessor())
+
+    resp = client.post(
+        "/alerts", json={"phenomenon_code": 1, "geojson": _GEOJSON, "scope": "air"}
+    )
+
+    assert resp.status_code == 422

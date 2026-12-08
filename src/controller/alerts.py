@@ -53,6 +53,8 @@ async def generate_alert(
     Request body:
     - **phenomenon_code**: Integer code for the weather phenomenon (1-92)
     - **geojson**: GeoJSON Geometry, Feature, or FeatureCollection
+    - **scope** (optional, default `land`): what the polygon was cut against;
+      decides whether departments, METAREA VI zones or both are stored
 
     The request is validated synchronously (so an invalid phenomenon returns
     `400` and an oversized polygon returns `413`), then the heavy work
@@ -81,7 +83,9 @@ async def generate_alert(
         logger.warning(f"generate_alert: bad request: {e}")
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    job_id = processor.try_submit(geometry, phenomenon_code, prepared.phenomenon_text)
+    job_id = processor.try_submit(
+        geometry, phenomenon_code, prepared.phenomenon_text, scope=request.scope
+    )
     if job_id is None:
         logger.warning("generate_alert: queue full, rejecting submission")
         raise HTTPException(

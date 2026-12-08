@@ -11,6 +11,8 @@ from pydantic import (
     model_validator,
 )
 
+from domain.models import CoverageScope
+
 
 class GeoJSONInput(BaseModel):
     """Pydantic model for validating GeoJSON input (Geometry, Feature, or FeatureCollection)."""
@@ -68,6 +70,14 @@ class AlertCreateRequest(BaseModel):
         ..., ge=1, le=92, description="Weather phenomenon code (1-92)"
     )
     geojson: GeoJSONInput
+    scope: CoverageScope = Field(
+        CoverageScope.LAND,
+        description=(
+            "What the polygon was cut against (see /intersect/coverage): land"
+            " lists departments, sea METAREA VI zones, land_sea both. Behaves as"
+            " land while metarea.enabled is off."
+        ),
+    )
 
 
 class Phenomenon(BaseModel):
