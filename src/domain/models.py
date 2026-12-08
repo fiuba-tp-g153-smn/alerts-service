@@ -35,6 +35,16 @@ class AreaTooLargeError(ValueError):
         self.affected_count = affected_count
 
 
+class MetareaLayerUnavailableError(LookupError):
+    """The METAREA VI sea layer cannot be served for a detail level.
+
+    Either its file has not been built yet for the current zones and country
+    layer (right after a deploy or a weekly refresh, until the sync builds it),
+    or the committed zone geometry is unreadable. Callers answer 503: the land
+    cut keeps working without it.
+    """
+
+
 class LayerType(Enum):
     """Enumeration of supported geographic layer types."""
 

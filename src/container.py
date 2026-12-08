@@ -7,6 +7,7 @@ from logging import Logger
 from fastapi import Depends, Request
 
 from adapters.geo_layer_repository import FileSystemGeoLayerRepository
+from adapters.metarea_repository import FileSystemMetareaRepository
 from adapters.mysql_alerts import MySQLAlertsRepository
 from adapters.mysql_taviso import MySQLTavisoReadRepository
 from adapters.sqlite_history import SqliteHistoryRepository
@@ -14,6 +15,7 @@ from adapters.sqlite_job_store import SqliteJobStore
 from adapters.sqlite_processor_metrics import SqliteProcessorMetricsRepository
 from initializers import init_logger
 from ports.job_store import IJobStore
+from ports.metarea_repository import IMetareaRepository
 from ports.metrics_repository import IProcessorMetricsRepository
 from ports.mysql_repository import IMySQLRepository
 from ports.taviso_repository import ITavisoReadRepository
@@ -41,6 +43,17 @@ def get_geo_repo() -> FileSystemGeoLayerRepository:
     logger = init_logger(settings)
     ttl_s = settings.layer_cache_ttl_minutes * 60.0
     return FileSystemGeoLayerRepository(settings.data_dir, logger, ttl_s=ttl_s)
+
+
+@lru_cache
+def get_metarea_repo() -> IMetareaRepository:
+    """Return a singleton filesystem-backed METAREA VI sea layer repository."""
+    settings = get_settings()
+    logger = init_logger(settings)
+    ttl_s = settings.layer_cache_ttl_minutes * 60.0
+    return FileSystemMetareaRepository(
+        settings.data_dir, settings.metarea_resources_dir, logger, ttl_s=ttl_s
+    )
 
 
 def get_intersection_service(
