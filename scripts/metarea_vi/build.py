@@ -108,6 +108,11 @@ ZoneKind = Literal["coastal", "oceanic"]
 # outset. The frontend only reads `minZoom`, so the rule lives here.
 LABEL_MIN_ZOOM: dict[ZoneKind, int] = {"coastal": 5, "oceanic": 0}
 
+# Zones whose label needs more zoom than its kind gives it. Zona F is 1° tall
+# and runs east only to 60°W: "F (COSTA DE FIN DEL MUNDO)" is ~165 px wide, more
+# than the open water between Tierra del Fuego and that limit at zoom 5.
+LABEL_MIN_ZOOM_OVERRIDES: dict[str, int] = {"ZonaF": 6}
+
 
 @dataclass(frozen=True, slots=True)
 class Zone:
@@ -178,13 +183,24 @@ ZONES: tuple[Zone, ...] = (
 )
 
 # Label anchors that override the computed centroid (see `build_label_feature`),
-# where the centroid lands on or against land. Each must still fall inside its zone.
+# where the centroid lands on or against land, or where the label drawn on it
+# (centred, ~6 px per character at 11 px) crosses the zone's edge from its
+# minZoom on. Each must still fall inside its zone.
 LABEL_POSITIONS: dict[str, Coord] = {
+    # At zoom 5 the label on the centroid (-53.20, -35.43) touches the zone's
+    # oblique eastern edge.
+    "RioDeLaPlata": (-53.4, -35.45),
+    # At zoom 5 the label on the centroid (-62.84, -46.48) ends on 60°W.
+    "ZonaD": (-63.2, -46.48),
+    # At zoom 5 the label on the centroid (-63.88, -50.87) crosses Zona G's
+    # western edge.
+    "ZonaE": (-64.6, -50.87),
     # The centroid (-59, -52) sits on the islands themselves; move it to open
     # water south of them, still inside the zone.
     "ZonaMalvinas": (-59.0, -53.2),
-    # The centroid (-63.66, -54.50) is pressed against Isla de los Estados.
-    "ZonaF": (-61.8, -54.5),
+    # The centroid (-63.66, -54.50) is pressed against Isla de los Estados; at
+    # zoom 6 the label must also end short of 60°W.
+    "ZonaF": (-62.2, -54.5),
 }
 
 # Point on Zona B's eastern edge, (-50, -38.5) -> (-53, -41.0375), at 40°S.
@@ -462,7 +478,9 @@ def build_label_feature(zone: Zone, line_feature: Feature) -> Feature:
         "properties": {
             "id": zone.id,
             "label": zone.label,
-            "minZoom": LABEL_MIN_ZOOM[zone.kind],
+            "minZoom": LABEL_MIN_ZOOM_OVERRIDES.get(
+                zone.source, LABEL_MIN_ZOOM[zone.kind]
+            ),
         },
         "geometry": {"type": "Point", "coordinates": _round(anchor)},
     }
@@ -526,6 +544,7 @@ def check_tables() -> None:
     for table_name, table in (
         ("CORRECTIONS", CORRECTIONS),
         ("LABEL_POSITIONS", LABEL_POSITIONS),
+        ("LABEL_MIN_ZOOM_OVERRIDES", LABEL_MIN_ZOOM_OVERRIDES),
         ("CLOSURES", CLOSURES),
     ):
         unknown = set(table) - declared

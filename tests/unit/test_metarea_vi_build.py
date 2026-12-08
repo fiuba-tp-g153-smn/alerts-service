@@ -111,7 +111,8 @@ def test_front_has_one_line_and_one_label_per_zone(outputs):
     assert [f["properties"]["id"] for f in lines] == [z.id for z in build.ZONES]
     assert [f["properties"]["label"] for f in labels] == [z[1] for z in EXPECTED_ZONES]
     assert [f["properties"]["minZoom"] for f in labels] == [
-        5 if kind == "coastal" else 0 for _, _, kind in EXPECTED_ZONES
+        6 if code == "F" else 5 if kind == "coastal" else 0
+        for code, _, kind in EXPECTED_ZONES
     ]
 
 
@@ -208,6 +209,24 @@ def test_a_label_anchor_outside_its_zone_aborts_the_build(monkeypatch):
     monkeypatch.setitem(build.LABEL_POSITIONS, "ZonaF", (-58.0, -54.5))
 
     with pytest.raises(build.BuildError, match="falls outside the zone"):
+        build.build()
+
+
+@pytest.mark.parametrize(
+    ("table_name", "value"),
+    [
+        ("CORRECTIONS", ()),
+        ("LABEL_POSITIONS", (-60.0, -45.0)),
+        ("LABEL_MIN_ZOOM_OVERRIDES", 6),
+        ("CLOSURES", ()),
+    ],
+)
+def test_a_table_entry_for_an_unknown_layer_aborts_the_build(
+    monkeypatch, table_name, value
+):
+    monkeypatch.setitem(getattr(build, table_name), "ZonaZ", value)
+
+    with pytest.raises(build.BuildError, match=f"{table_name} for unknown layers"):
         build.build()
 
 
