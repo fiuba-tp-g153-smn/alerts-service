@@ -28,8 +28,13 @@ class FakeMySQLRepository(IMySQLRepository):
     def get_departments(self) -> List[dict]:
         return []
 
-    def insert_alert(self, phenomenon, area, polygon, gif_general, gif_zoom) -> int:
+    def insert_alert(
+        self, phenomenon, area, polygon, gif_general, gif_zoom, metarea_zones=""
+    ) -> int:
         return 0
+
+    def get_zonas_max_length(self) -> int:
+        return 200
 
     def get_pending_alerts(self, since_id: Optional[int] = None) -> List[dict]:
         return []

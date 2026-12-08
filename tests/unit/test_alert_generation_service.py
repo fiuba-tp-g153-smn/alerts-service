@@ -7,8 +7,14 @@ from shapely.geometry import Polygon
 
 import services.alert_generation_service as svc_mod
 from domain.alert_job import WATERMARK_MISSING, PreparedAlert
-from domain.models import AreaTooLargeError, PolygonTooLargeError
+from domain.models import (
+    AffectedZone,
+    AreaTooLargeError,
+    CoverageScope,
+    PolygonTooLargeError,
+)
 from services.alert_generation_service import AlertGenerationService
+from services.metarea_service import MetareaService
 
 _POLY = Polygon([(-58.5, -34.6), (-58.4, -34.6), (-58.4, -34.5), (-58.5, -34.6)])
 
@@ -40,6 +46,11 @@ GEOMETRY = {
     ],
 }
 
+AFFECTED_ZONES = [
+    AffectedZone("A", "A (MAR DEL PLATA)", "Zona A", _POLY),
+    AffectedZone("B", "B (RINCÓN BAHÍA BLANCA)", "Zona B", _POLY),
+]
+
 AFFECTED_DEPARTMENTS = [
     {"provincia": "Buenos Aires", "nom_departamento": "La Plata"},
     {"provincia": "Buenos Aires", "nom_departamento": "Ensenada"},
@@ -62,6 +73,7 @@ def service(watermark_file):
     mysql_repo.get_departments.return_value = []
     mysql_repo.get_polygon_max_length.return_value = 4000
     mysql_repo.get_area_max_length.return_value = 2000
+    mysql_repo.get_zonas_max_length.return_value = 200
 
     geo_service = MagicMock()
     geo_service.intersect_departments = AsyncMock(return_value=[])
@@ -70,7 +82,13 @@ def service(watermark_file):
     settings.alert_simplification_level = 5
     settings.watermark_path = str(watermark_file)
 
-    svc = AlertGenerationService(mysql_repo, geo_service, settings, MagicMock())
+    metarea_service = AsyncMock(spec=MetareaService)
+    metarea_service.enabled = True
+    metarea_service.affected_zones.return_value = AFFECTED_ZONES
+
+    svc = AlertGenerationService(
+        mysql_repo, geo_service, settings, MagicMock(), metarea_service
+    )
     svc._filter_departments_by_departments = AsyncMock(
         return_value=AFFECTED_DEPARTMENTS
     )
@@ -323,3 +341,70 @@ def test_reset_render_caches_clears_every_index_cache():
     AlertGenerationService.reset_render_caches()
 
     assert all(getattr(svc_mod, name) is None for name in names)
+
+
+# ── METAREA VI scopes ─────────────────────────────────────────────────────────
+
+
+def _inserted_zones(service) -> str:
+    return service.mysql_repo.insert_alert.call_args.kwargs["metarea_zones"]
+
+
+async def test_land_alert_stores_no_zones_and_never_computes_them(service):
+    result = await service.generate_alert(GEOMETRY, phenomenon_code=10)
+
+    service.metarea_service.affected_zones.assert_not_awaited()
+    assert _inserted_zones(service) == ""
+    assert result["metarea_zones"] == []
+    assert result["area"] == "<b>BUENOS AIRES:</b> Ensenada - La Plata."
+
+
+async def test_sea_alert_stores_zones_and_no_departments(service):
+    result = await service.generate_alert(
+        GEOMETRY, phenomenon_code=10, scope=CoverageScope.SEA
+    )
+
+    service.geo_service.intersect_departments.assert_not_awaited()
+    service._filter_departments_by_departments.assert_not_awaited()
+    assert result["area"] == "(Sin departamentos en el área)"
+    assert _inserted_zones(service) == "A,B"
+    assert result["metarea_zones"] == ["A", "B"]
+
+
+async def test_land_sea_alert_stores_departments_and_zones(service):
+    result = await service.generate_alert(
+        GEOMETRY, phenomenon_code=10, scope=CoverageScope.LAND_SEA
+    )
+
+    assert result["area"] == "<b>BUENOS AIRES:</b> Ensenada - La Plata."
+    assert _inserted_zones(service) == "A,B"
+
+
+@pytest.mark.parametrize("scope", [CoverageScope.SEA, CoverageScope.LAND_SEA])
+async def test_with_metarea_off_every_scope_behaves_as_land(service, scope):
+    service.metarea_service.enabled = False
+
+    result = await service.generate_alert(GEOMETRY, phenomenon_code=10, scope=scope)
+
+    service.metarea_service.affected_zones.assert_not_awaited()
+    assert result["area"] == "<b>BUENOS AIRES:</b> Ensenada - La Plata."
+    assert _inserted_zones(service) == ""
+
+
+async def test_zones_over_the_column_limit_fail_before_inserting(service, tmp_path):
+    gif_area, gif_gral = _stub_worker_with_real_gifs(service, tmp_path)
+    service.mysql_repo.get_zonas_max_length.return_value = 2  # "A,B" is 3
+
+    with pytest.raises(ValueError, match="Zonas_metarea"):
+        await service.generate_alert(
+            GEOMETRY, phenomenon_code=10, scope=CoverageScope.SEA
+        )
+
+    service.mysql_repo.insert_alert.assert_not_called()
+    assert not gif_area.exists() and not gif_gral.exists()
+
+
+async def test_no_zones_skip_the_column_lookup(service):
+    await service.generate_alert(GEOMETRY, phenomenon_code=10)
+
+    service.mysql_repo.get_zonas_max_length.assert_not_called()

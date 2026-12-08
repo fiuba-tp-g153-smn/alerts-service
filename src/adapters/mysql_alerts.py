@@ -88,17 +88,27 @@ class MySQLAlertsRepository(IMySQLRepository):
         polygon: str,
         gif_general: str,
         gif_zoom: str,
+        metarea_zones: str = "",
     ) -> int:
-        """Insert alert record and return the generated ID."""
+        """Insert alert record and return the generated ID.
+
+        Zonas_metarea is written only when there are zones, so an alert without
+        them is the same insert as before the column existed.
+        """
+        columns = ["fenomeno", "area", "poligono", "Gif_general", "Gif_zoom"]
+        values = [phenomenon, area, polygon, gif_general, gif_zoom]
+        if metarea_zones:
+            columns.append("Zonas_metarea")
+            values.append(metarea_zones)
+        placeholders = ", ".join(["%s"] * len(values))
         conn = self.pool.get_connection()
         cursor = None
         try:
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO taviso_temporal"
-                " (fenomeno, area, poligono, Gif_general, Gif_zoom)"
-                " VALUES (%s, %s, %s, %s, %s)",
-                (phenomenon, area, polygon, gif_general, gif_zoom),
+                f"INSERT INTO taviso_temporal ({', '.join(columns)})"
+                f" VALUES ({placeholders})",
+                tuple(values),
             )
             conn.commit()
             return cursor.lastrowid
@@ -157,6 +167,10 @@ class MySQLAlertsRepository(IMySQLRepository):
     def get_area_max_length(self) -> int:
         """Return the VARCHAR character limit of taviso_temporal.Area."""
         return self._get_column_max_length("Area")
+
+    def get_zonas_max_length(self) -> int:
+        """Return the VARCHAR character limit of taviso_temporal.Zonas_metarea."""
+        return self._get_column_max_length("Zonas_metarea")
 
     def _get_column_max_length(self, column: str) -> int:
         """Return the CHARACTER_MAXIMUM_LENGTH of a taviso_temporal column."""

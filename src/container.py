@@ -134,9 +134,12 @@ def get_alert_service(
     geo_service: GeoIntersectionService = Depends(get_intersection_service),
     settings: Settings = Depends(get_settings),
     logger: Logger = Depends(get_logger),
+    metarea_service: MetareaService = Depends(get_metarea_service),
 ) -> AlertGenerationService:
     """Return the alert generation service."""
-    return AlertGenerationService(mysql_repo, geo_service, settings, logger)
+    return AlertGenerationService(
+        mysql_repo, geo_service, settings, logger, metarea_service
+    )
 
 
 @lru_cache
@@ -163,11 +166,18 @@ def get_singleton_alert_service() -> AlertGenerationService:
     Shares the singleton MySQL/geo repositories, so it adds no extra connection
     pools — only a stateless logger and intersection service are duplicated.
     """
+    settings = get_settings()
     return AlertGenerationService(
         get_mysql_repo(),
         get_singleton_intersection_service(),
-        get_settings(),
+        settings,
         get_singleton_logger(),
+        MetareaService(
+            get_metarea_repo(),
+            settings.alerts_detail_level,
+            settings.metarea_enabled,
+            get_singleton_logger(),
+        ),
     )
 
 
