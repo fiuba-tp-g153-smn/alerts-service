@@ -71,6 +71,7 @@ def test_list_active_alerts_field_names(client_with_alerts):
             "polygon": "-58.5 -34.6",
             "start_datetime": "2026-06-01T10:00:00Z",
             "end_datetime": "2026-06-01T13:00:00Z",
+            "metarea_zones": [],
         }
     ]
     assert resp.headers["ETag"] == '"10"'
@@ -112,3 +113,15 @@ def test_empty_active_alerts_etag_zero(client_with_alerts):
     assert resp.status_code == 200
     assert resp.json() == []
     assert resp.headers["ETag"] == '"0"'
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [({"Zonas_metarea": "NORTE,DRAKE"}, ["NORTE", "DRAKE"]), ({}, [])],
+)
+def test_active_alerts_carry_their_metarea_zones(client_with_alerts, stored, expected):
+    client = client_with_alerts([{**_row(3), **stored}])
+
+    resp = client.get("/alerts")
+
+    assert resp.json()[0]["metarea_zones"] == expected

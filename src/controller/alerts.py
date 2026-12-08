@@ -23,7 +23,7 @@ from controller.schemas import (
     PendingAlertSummary,
     Phenomenon,
 )
-from domain.models import PolygonTooLargeError
+from domain.models import PolygonTooLargeError, parse_zone_codes
 from ports.mysql_repository import IMySQLRepository
 from ports.taviso_repository import ITavisoReadRepository
 from services.alert_generation_service import AlertGenerationService
@@ -248,6 +248,7 @@ async def get_pending_alerts(
                 polygon=row["Poligono"],
                 gif_gral_url=f"/alerts/{row['Gif_general']}",
                 gif_area_url=f"/alerts/{row['Gif_zoom']}",
+                metarea_zones=parse_zone_codes(row.get("Zonas_metarea")),
             )
             for row in rows
         ]
@@ -297,6 +298,7 @@ async def get_alerts(
                 polygon=row["Poligono"],
                 start_datetime=row["FechaHora"],
                 end_datetime=row["FechaFin"],
+                metarea_zones=parse_zone_codes(row.get("Zonas_metarea")),
             )
             for row in rows
         ]

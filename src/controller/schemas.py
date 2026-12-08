@@ -131,6 +131,13 @@ class AlertSummary(BaseModel):
     polygon: str
     start_datetime: datetime
     end_datetime: datetime
+    metarea_zones: List[str] = Field(
+        default_factory=list,
+        description=(
+            "METAREA VI zone codes, in the bulletin's order; empty until"
+            " metarea.read_taviso_zones is on"
+        ),
+    )
 
     @field_validator("start_datetime", "end_datetime", mode="before")
     @classmethod
@@ -195,3 +202,10 @@ class PendingAlertSummary(BaseModel):
     polygon: str
     gif_gral_url: str
     gif_area_url: str
+    metarea_zones: List[str] = Field(
+        default_factory=list,
+        description=(
+            "METAREA VI zone codes, in the bulletin's order; empty while"
+            " metarea.enabled is off"
+        ),
+    )

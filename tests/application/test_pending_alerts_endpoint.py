@@ -89,6 +89,7 @@ def test_list_pending_alerts_field_names_and_urls(client_with_pending):
             "polygon": "[-34.60,-58.50]",
             "gif_gral_url": "/alerts/gral_alerta.gif",
             "gif_area_url": "/alerts/zoom_alerta.gif",
+            "metarea_zones": [],
         }
     ]
     assert resp.headers["ETag"] == '"1-10"'
@@ -153,3 +154,17 @@ def test_etag_changes_when_pending_is_processed(client_with_pending):
     assert before.headers["ETag"] == '"3-12"'
     assert after.headers["ETag"] == '"2-12"'
     assert before.headers["ETag"] != after.headers["ETag"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [({"Zonas_metarea": "A,B"}, ["A", "B"]), ({"Zonas_metarea": ""}, []), ({}, [])],
+)
+def test_pending_alerts_carry_their_metarea_zones(
+    client_with_pending, stored, expected
+):
+    client = client_with_pending([{**_row(5), **stored}])
+
+    resp = client.get("/alerts/pending")
+
+    assert resp.json()[0]["metarea_zones"] == expected
