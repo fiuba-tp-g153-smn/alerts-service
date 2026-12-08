@@ -7,6 +7,11 @@ from fastapi.responses import JSONResponse
 
 from container import get_history_repo, get_intersection_service, get_logger
 from controller.schemas import GeoJSONInput
+from domain.models import (
+    CoverageScope,
+    MetareaDisabledError,
+    MetareaLayerUnavailableError,
+)
 from ports.history_repository import IHistoryRepository
 from services.geo_intersection_service import GeoIntersectionService
 
@@ -57,6 +62,59 @@ async def intersect_country(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         logger.error(f"intersect_country: unexpected error: {e}", exc_info=True)
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+@router.post(
+    "/coverage",
+    summary="Cut a polygon against land, METAREA VI sea, or both",
+    response_description="Returns the cut polygon as a FeatureCollection",
+    responses={
+        409: {"description": "A sea scope was requested while METAREA VI is off"},
+        503: {"description": "The METAREA VI sea layer is not built yet"},
+    },
+)
+async def intersect_coverage(
+    geojson: GeoJSONInput,
+    scope: CoverageScope = Query(
+        CoverageScope.LAND,
+        description=(
+            "land: Argentine land only, like /intersect/country; sea: METAREA VI"
+            " sea only; land_sea: both"
+        ),
+    ),
+    detail_level: int = Query(
+        5,
+        ge=1,
+        le=5,
+        description="Detail level (1-5); higher means more detail (less tolerance)",
+    ),
+    service: GeoIntersectionService = Depends(get_intersection_service),
+    logger=Depends(get_logger),
+):
+    """
+    Return the input polygon (GeoJSON) cut against the surface `scope` names.
+
+    Input: GeoJSON Geometry, Feature, or FeatureCollection.
+    Output: GeoJSON FeatureCollection with the cut (no features if nothing is left).
+    """
+    try:
+        geometry = geojson.extract_geometry()
+        result = await service.intersect_coverage(geometry, scope, detail_level)
+        return JSONResponse(content=result)
+    except MetareaDisabledError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except MetareaLayerUnavailableError as e:
+        logger.warning(f"intersect_coverage: sea layer unavailable: {e}")
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except FileNotFoundError as e:
+        logger.error(f"intersect_coverage: layer file not found: {e}")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+    except ValueError as e:
+        logger.warning(f"intersect_coverage: bad request: {e}")
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"intersect_coverage: unexpected error: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 

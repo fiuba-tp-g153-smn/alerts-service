@@ -58,10 +58,12 @@ def get_metarea_repo() -> IMetareaRepository:
 
 def get_intersection_service(
     repo: FileSystemGeoLayerRepository = Depends(get_geo_repo),
+    metarea_repo: IMetareaRepository = Depends(get_metarea_repo),
+    settings: Settings = Depends(get_settings),
     logger: Logger = Depends(get_logger),
 ) -> GeoIntersectionService:
     """Return the geo intersection service."""
-    return GeoIntersectionService(repo, logger)
+    return GeoIntersectionService(repo, logger, metarea_repo, settings.metarea_enabled)
 
 
 @lru_cache
@@ -134,7 +136,12 @@ def get_singleton_logger() -> Logger:
 @lru_cache
 def get_singleton_intersection_service() -> GeoIntersectionService:
     """Return a process-wide geo intersection service (shares the geo repo)."""
-    return GeoIntersectionService(get_geo_repo(), get_singleton_logger())
+    return GeoIntersectionService(
+        get_geo_repo(),
+        get_singleton_logger(),
+        get_metarea_repo(),
+        get_settings().metarea_enabled,
+    )
 
 
 @lru_cache
