@@ -81,6 +81,11 @@ class MetareaCapability:
     version: Optional[str]
 
 
+def parse_zone_codes(raw: Optional[str]) -> List[str]:
+    """The zone codes stored in Zonas_metarea ('A,B,NORTE'); [] for none."""
+    return [code for code in (raw or "").split(",") if code]
+
+
 class LayerType(Enum):
     """Enumeration of supported geographic layer types."""
 

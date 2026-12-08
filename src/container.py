@@ -113,6 +113,7 @@ def get_mysql_repo() -> IMySQLRepository:
         database=settings.mysql_database,
         user=settings.mysql_user,
         password=settings.mysql_password,
+        read_zonas=settings.metarea_enabled,
     )
 
 
@@ -126,6 +127,7 @@ def get_taviso_repo() -> ITavisoReadRepository:
         database=settings.mysql_taviso_database,
         user=settings.mysql_taviso_user,
         password=settings.mysql_taviso_password,
+        read_zonas=settings.metarea_read_taviso_zones,
     )
 
 

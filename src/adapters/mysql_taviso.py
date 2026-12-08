@@ -21,8 +21,22 @@ class MySQLTavisoReadRepository(ITavisoReadRepository):
     so the connection charset is set accordingly to read text without mojibake.
     """
 
-    def __init__(self, host: str, port: int, database: str, user: str, password: str):
-        """Initialize the read-only MySQL connection pool."""
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        host: str,
+        port: int,
+        database: str,
+        user: str,
+        password: str,
+        read_zonas: bool = False,
+    ):
+        """Initialize the read-only MySQL connection pool.
+
+        `read_zonas` adds Zonas_metarea to the active alerts query. The client's
+        table may get the column later than taviso_temporal, and naming it
+        before then would fail the query and take the active alerts down.
+        """
+        self.read_zonas = read_zonas
         self.pool = pooling.MySQLConnectionPool(
             pool_name="taviso_pool",
             pool_size=5,
@@ -42,9 +56,10 @@ class MySQLTavisoReadRepository(ITavisoReadRepository):
         cursor = None
         try:
             cursor = conn.cursor(dictionary=True)
+            zonas = ", Zonas_metarea" if self.read_zonas else ""
             cursor.execute(
-                """
-                SELECT IdAlerta, Fenomeno, Area, Poligono, FechaHora, FechaFin
+                f"""
+                SELECT IdAlerta, Fenomeno, Area, Poligono, FechaHora, FechaFin{zonas}
                 FROM taviso
                 WHERE FechaHora <= NOW() AND FechaFin > NOW()
                   AND (%s IS NULL OR IdAlerta > %s)

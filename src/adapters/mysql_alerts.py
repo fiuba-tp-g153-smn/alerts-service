@@ -47,8 +47,21 @@ PHENOMENA = {
 class MySQLAlertsRepository(IMySQLRepository):
     """MySQL implementation for alert operations."""
 
-    def __init__(self, host: str, port: int, database: str, user: str, password: str):
-        """Initialize MySQL connection pool."""
+    def __init__(  # pylint: disable=too-many-arguments
+        self,
+        host: str,
+        port: int,
+        database: str,
+        user: str,
+        password: str,
+        read_zonas: bool = False,
+    ):
+        """Initialize MySQL connection pool.
+
+        `read_zonas` adds Zonas_metarea to the pending alerts query; leave it off
+        where the column may not exist yet (METAREA VI disabled).
+        """
+        self.read_zonas = read_zonas
         self.pool = pooling.MySQLConnectionPool(
             pool_name="alerts_pool",
             pool_size=5,
@@ -124,10 +137,11 @@ class MySQLAlertsRepository(IMySQLRepository):
         cursor = None
         try:
             cursor = conn.cursor(dictionary=True)
+            zonas = ", Zonas_metarea" if self.read_zonas else ""
             cursor.execute(
-                """
+                f"""
                 SELECT IdAviso_temporal, Fenomeno, Area, Poligono,
-                       Gif_general, Gif_zoom
+                       Gif_general, Gif_zoom{zonas}
                 FROM taviso_temporal
                 WHERE Procesado = 'N'
                   AND (%s IS NULL OR IdAviso_temporal > %s)
